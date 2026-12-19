@@ -491,24 +491,16 @@ fn available_model(model: &ModelConfig) -> AvailableModel {
             id: 6,
             display_name: "Cursor".into(),
         }),
-        model_picker_badges: vec![ModelPickerBadge {
-            label: model
-                .group_name
-                .clone()
-                .unwrap_or_else(|| provider_host(&model.base_url)),
-            variant: 1,
-            dismiss_on_selection: false,
-        }],
+        model_picker_badges: model
+            .group_name
+            .iter()
+            .map(|label| ModelPickerBadge {
+                label: label.clone(),
+                variant: 1,
+                dismiss_on_selection: false,
+            })
+            .collect(),
     }
-}
-
-/// 徽章回退标签:base_url 的主机名。入库时已校验为带主机的 HTTP(S) URL,
-/// 解析失败仅是理论分支,此时原样返回 base_url。
-fn provider_host(base_url: &str) -> String {
-    reqwest::Url::parse(base_url.trim())
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_lowercase))
-        .unwrap_or_else(|| base_url.trim().into())
 }
 
 fn model_parameters(
@@ -800,6 +792,17 @@ mod tests {
             created_at_ms: 0,
             updated_at_ms: 0,
         }
+    }
+
+    #[test]
+    fn picker_only_shows_explicit_group_badges() {
+        let mut config = model();
+        assert!(available_model(&config).model_picker_badges.is_empty());
+
+        config.group_name = Some("Work".into());
+        let badges = available_model(&config).model_picker_badges;
+        assert_eq!(badges.len(), 1);
+        assert_eq!(badges[0].label, "Work");
     }
 
     #[test]

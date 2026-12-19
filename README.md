@@ -68,6 +68,10 @@ cursor-byok handles protocol adaptation, model request forwarding, tool-call coo
   - **Change:** A Cursor checkpoint that lists the same root message twice is now loaded once per message instead of aborting the run with `UNIQUE constraint failed: checkpoint_messages.checkpoint_id, checkpoint_messages.message_id`. Repeated roots are collapsed when the checkpoint is read back, when root messages are projected for Cursor, and when a checkpoint is written, so a conversation that already hit the error continues on the next attempt without losing history.
   - **Root cause:** Cursor 3.35 can send `root_prompt_messages_json` with the same message Blob listed twice, observed after a background task notification. Both copies decode to one message id, a checkpoint stores one row per message id, so the second copy aborted `AgentService/Run` before the model was called and Cursor reported **Server error** on every retry.
 
+- **More room for model names in Cursor’s model picker**
+  - **Change:** Desktop version `1.0.5` no longer shows provider domains beside ungrouped BYOK models. Custom group labels remain visible.
+  - **Root cause:** Long domain labels left too little space to distinguish model names in the picker.
+
 ### 2026-11-13
 
 - **Bumped the app version to 1.0.3**
