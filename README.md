@@ -58,6 +58,16 @@ cursor-byok handles protocol adaptation, model request forwarding, tool-call coo
 
 ## Changelog
 
+### 2026-12-19
+
+- **Bumped the app version to 1.0.4**
+  - **Change:** The desktop package, Tauri bundle, installers, and the window header now all report `1.0.4` (`Cursor 助手 v1.0.4`).
+  - **Why it was needed:** The checkpoint fix below needs a release newer than the published `1.0.3` build.
+
+- **BYOK runs no longer fail when Cursor repeats a checkpoint root**
+  - **Change:** A Cursor checkpoint that lists the same root message twice is now loaded once per message instead of aborting the run with `UNIQUE constraint failed: checkpoint_messages.checkpoint_id, checkpoint_messages.message_id`. Repeated roots are collapsed when the checkpoint is read back, when root messages are projected for Cursor, and when a checkpoint is written, so a conversation that already hit the error continues on the next attempt without losing history.
+  - **Root cause:** Cursor 3.35 can send `root_prompt_messages_json` with the same message Blob listed twice, observed after a background task notification. Both copies decode to one message id, a checkpoint stores one row per message id, so the second copy aborted `AgentService/Run` before the model was called and Cursor reported **Server error** on every retry.
+
 ### 2026-11-13
 
 - **Bumped the app version to 1.0.3**

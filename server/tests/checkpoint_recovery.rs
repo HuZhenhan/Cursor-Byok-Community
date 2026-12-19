@@ -8,11 +8,13 @@ use std::{collections::HashSet, sync::Arc};
 
 use cursor_server::{
     cursor::{
+        checkpoint::CheckpointBuilder,
         prompting::{PromptAssets, PromptCompiler},
         protocol::{connect, proto::agent::v1 as pb},
+        services::blob_sync::BlobSynchronizer,
         TransportCommand, TransportRegistry,
     },
-    model::ToolRoundId,
+    model::{ConversationId, ToolRoundId},
     provider::{FinishReason, ModelEvent},
     store::{BlobEdge, BlobId},
 };
@@ -181,6 +183,64 @@ async fn v0_1_5_beta_1_schema_upgrades_to_checkpoints_without_losing_rows() {
 }
 
 #[tokio::test]
+async fn duplicate_root_blobs_are_collapsed_into_one_checkpoint_message() {
+    let (_directory, store) = fixtures::temp_store().await;
+    let assets = PromptAssets::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("prompt/cursor")
+            .as_path(),
+    )
+    .unwrap();
+    let registry = TransportRegistry::new(
+        store.clone(),
+        Arc::new(fake_provider::FakeProvider::default()),
+        PromptCompiler::new(assets),
+    );
+    let handle = registry.get_or_create("duplicate-roots-run").await.unwrap();
+    let builder = CheckpointBuilder::new(
+        store.clone(),
+        BlobSynchronizer::new("duplicate-roots-run".into(), store.clone(), handle),
+        None,
+        None,
+    );
+    // Cursor 会把同一个根 Blob 重复写进 root_prompt_messages_json。
+    let system = store
+        .put_blob(
+            br#"{"role":"system","id":"root-system","content":"prompt"}"#,
+            &[],
+        )
+        .await
+        .unwrap();
+    let user = store
+        .put_blob(
+            br#"{"role":"user","id":"runtime:cursor:user:user-1:digest","content":[{"type":"text","text":"hi"}]}"#,
+            &[],
+        )
+        .await
+        .unwrap();
+    let state = pb::ConversationStateStructure {
+        root_prompt_messages_json: vec![
+            system.as_bytes().to_vec(),
+            user.as_bytes().to_vec(),
+            user.as_bytes().to_vec(),
+        ],
+        ..Default::default()
+    };
+
+    let hydrated = builder.hydrate_messages(Some(&state)).await.unwrap();
+    assert_eq!(hydrated.len(), 2, "重复的根只保留首次出现");
+
+    let conversation = ConversationId::new("duplicate-roots");
+    let checkpoint = store
+        .import_checkpoint(&conversation, &hydrated)
+        .await
+        .unwrap();
+    let stored = store.load_checkpoint_messages(checkpoint).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[1].message_id, "runtime:cursor:user:user-1:digest");
+}
+
+#[tokio::test]
 async fn checkpoint_dependencies_are_content_addressed_without_a_persistent_stream_outbox() {
     let (_directory, store) = fixtures::temp_store().await;
     let child = store.put_blob(b"message", &[]).await.unwrap();
@@ -331,7 +391,7 @@ async fn eligible_pending_checkpoint_resumes_tools_before_the_next_model_call() 
         "resume must execute the pending batch before calling the model"
     );
     let resumed_run_id = store
-        .active_run_for_cursor_request("resumed-run")
+        .latest_run_for_cursor_request("resumed-run")
         .await
         .unwrap()
         .unwrap();

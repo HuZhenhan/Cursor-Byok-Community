@@ -331,7 +331,14 @@ impl Store {
         additions: &[CanonicalMessage],
         digest: [u8; 32],
     ) -> Result<CheckpointId> {
-        for message in additions {
+        // checkpoint_messages 对 (checkpoint_id, message_id) 唯一：同一批 additions 里
+        // 重复出现的消息只保留首次，重复引用不会给 Checkpoint 增加任何内容。
+        let mut seen = std::collections::HashSet::new();
+        let additions = additions
+            .iter()
+            .filter(|message| seen.insert(message.message_id.as_str()))
+            .collect::<Vec<_>>();
+        for message in &additions {
             Self::put_message_tx(tx, conversation_id, message).await?;
         }
         let checkpoint = sqlx::query(

@@ -1,4 +1,6 @@
 //! Restores Conversation Messages and pending Tool state from a checkpoint.
+use std::collections::HashSet;
+
 use crate::{
     cursor::{checkpoint::messages, protocol::proto::agent::v1 as pb},
     model::CanonicalMessage,
@@ -28,6 +30,7 @@ impl CheckpointBuilder {
         state: Option<&pb::ConversationStateStructure>,
     ) -> Result<Vec<CanonicalMessage>> {
         let mut messages = Vec::new();
+        let mut seen = HashSet::new();
         let Some(state) = state else {
             return Ok(messages);
         };
@@ -39,10 +42,13 @@ impl CheckpointBuilder {
                     id.to_base64()
                 )));
             };
-            messages.push(messages::decode(
-                &data,
-                format!("cursor-root:{}:{ordinal}", id.to_base64()),
-            )?);
+            let message =
+                messages::decode(&data, format!("cursor-root:{}:{ordinal}", id.to_base64()))?;
+            // Cursor 会把同一个根 Blob 重复写进 root_prompt_messages_json，而一个 Checkpoint
+            // 里同一个 message_id 只能出现一次，因此重复的根只保留首次出现。
+            if seen.insert(message.message_id.clone()) {
+                messages.push(message);
+            }
         }
         Ok(messages)
     }

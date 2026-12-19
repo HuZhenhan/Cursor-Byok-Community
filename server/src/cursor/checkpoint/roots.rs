@@ -15,7 +15,7 @@ impl CheckpointBuilder {
         &mut self,
         messages: &[CanonicalMessage],
     ) -> Result<Vec<BlobId>> {
-        let wire_messages = messages::stable_messages(&self.instructions, messages, &self.model)?;
+        let wire_messages = projected_roots(&self.instructions, messages, &self.model)?;
         self.ensure_roots()?;
         let replacement = self
             .roots
@@ -58,12 +58,15 @@ impl CheckpointBuilder {
         if self.roots.is_some() {
             return Ok(());
         }
-        let ids = self
-            .base
-            .root_prompt_messages_json
-            .iter()
-            .map(|id| BlobId::from_bytes(id))
-            .collect::<Result<Vec<_>>>()?;
+        // 客户端可能把同一个根 Blob 重复列在 root_prompt_messages_json 里；
+        // 根前沿按首次出现去重，否则重复的根会一直被投影回客户端。
+        let mut ids = Vec::with_capacity(self.base.root_prompt_messages_json.len());
+        for id in &self.base.root_prompt_messages_json {
+            let id = BlobId::from_bytes(id)?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         self.roots = Some(RootFrontier {
             base_count: ids.len(),
             ids,
@@ -76,7 +79,7 @@ impl CheckpointBuilder {
         &mut self,
         messages: &[CanonicalMessage],
     ) -> Result<Vec<BlobId>> {
-        let wire_messages = messages::stable_messages(&self.instructions, messages, &self.model)?;
+        let wire_messages = projected_roots(&self.instructions, messages, &self.model)?;
         self.ensure_roots()?;
         let previous_system = self
             .roots
@@ -102,6 +105,26 @@ impl CheckpointBuilder {
         });
         Ok(ids)
     }
+}
+
+/// 生成根消息投影，同一个 Blob 只保留首次出现。
+///
+/// 根消息是内容寻址的 Blob 序列，而一个 Checkpoint 里同一条消息只能出现一次：
+/// 客户端回传的重复根、以及重复投影出的同一段内容都必须折叠掉，否则会写出重复的根，
+/// 下一次请求又会被水合成重复的 message_id。
+fn projected_roots(
+    instructions: &str,
+    messages: &[CanonicalMessage],
+    model: &str,
+) -> Result<Vec<Vec<u8>>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut projected = Vec::new();
+    for message in messages::stable_messages(instructions, messages, model)? {
+        if seen.insert(BlobId::digest(&message)) {
+            projected.push(message);
+        }
+    }
+    Ok(projected)
 }
 
 fn changed_system_root(roots: &RootFrontier, messages: &[Vec<u8>]) -> Option<Vec<u8>> {
