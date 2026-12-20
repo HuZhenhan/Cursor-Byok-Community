@@ -15,7 +15,7 @@ use crate::{Error, Result};
 use super::cursor::CursorInstall;
 
 /// 补充词库版本；词条变化时递增，让已应用的安装重新写入。
-pub const VERSION: &str = "1";
+pub const VERSION: &str = "2";
 
 const EXTENSION_PREFIX: &str = "polang233.cursor-language-pack-";
 const MARKER: &str = ".byok-supplement.json";
@@ -39,15 +39,20 @@ pub fn merge_hardcoded(root: &Path) -> Result<()> {
     };
     let path = root.join("src/i18n/zh-cn/hardcoded.json");
     let mut dict = read_object(&path)?;
-    let missing = extra
-        .iter()
-        .filter(|(source, _)| !dict.contains_key(*source))
-        .count();
-    if missing == 0 {
-        return Ok(());
-    }
+    let mut changed = 0;
     for (source, value) in extra {
-        dict.entry(source.clone()).or_insert_with(|| value.clone());
+        let should_replace = match dict.get(source) {
+            None => true,
+            Some(current) if current != value => current.as_str() == Some(source),
+            Some(_) => false,
+        };
+        if should_replace {
+            dict.insert(source.clone(), value.clone());
+            changed += 1;
+        }
+    }
+    if changed == 0 {
+        return Ok(());
     }
     write_json(&path, &Value::Object(dict))
 }
@@ -183,6 +188,24 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    #[test]
+    fn hardcoded_entries_replace_only_untranslated_upstream_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("src/i18n/zh-cn");
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(
+            pack.join("hardcoded.json"),
+            r#"{"Base URL":"Base URL","Accept":"上游接受"}"#,
+        )
+        .unwrap();
+
+        merge_hardcoded(dir.path()).unwrap();
+
+        let dict = read_object(&pack.join("hardcoded.json")).unwrap();
+        assert_eq!(dict["Base URL"], "基础 URL");
+        assert_eq!(dict["Accept"], "上游接受");
     }
 
     #[test]

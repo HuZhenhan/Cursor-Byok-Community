@@ -58,6 +58,20 @@ cursor-byok handles protocol adaptation, model request forwarding, tool-call coo
 
 ## Changelog
 
+### 2026-12-20
+
+- **Restored full Chinese localization for the new Grok Build release**
+  - **Change:** The Chinese language pack download now includes the installation maintenance module for upstream pack versions 1.3.0 and later, with support verified against Grok Build 3.35.11. Existing pack caches are completed automatically when reapplied, with no manual cleanup needed. After updating this app, fully exit Grok Build and press **Apply again** under **Settings** → **Cursor Chinese UI**.
+  - **Root cause:** Upstream pack 1.3.0 moved installation locking, backups, and process checks into a separate module. The old download manifest omitted that static dependency, so full localization failed while loading the installer and fell back to the extension alone, leaving Grok Build-specific UI text in English.
+
+- **Completed Chinese localization for the Grok Build 3.35.11 UI**
+  - **Change:** Added 703 hardcoded UI translations and 186 NLS translations covering Agents, Projects, Automations, Cloud Desktop, settings, and diagnostics. The supplemental dictionary version now triggers reapplication, and untranslated upstream placeholders no longer block these translations. After updating this app, fully exit Grok Build and press **Apply again** under **Settings** → **Cursor Chinese UI**.
+  - **Why it was needed:** New and changed UI text in Grok Build 3.35.11 was not covered by upstream language pack 1.4.0, leaving translatable English text throughout the new interface.
+
+- **Bumped the app version to 1.0.6 with the new Chinese localization**
+  - **Change:** The desktop package, Tauri bundle, installers, and window header now all report `1.0.6` (`Cursor 助手 v1.0.6`). This release includes the Grok Build 3.35.11 Chinese UI adaptation and full localization coverage.
+  - **Why it was needed:** Publishing the GitHub Release with the new Chinese localization requires a version newer than the published `1.0.5` build.
+
 ### 2026-12-19
 
 - **Bumped the app version to 1.0.4**

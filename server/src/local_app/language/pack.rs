@@ -21,6 +21,15 @@ const FILES: [&str; 10] = [
     "src/i18n/zh-cn/commerce.json",
 ];
 
+fn required_files(version: &str) -> Vec<&'static str> {
+    let mut files = FILES.to_vec();
+    // 上游 1.3.0 起把安装锁、备份和进程检查拆到了这个静态依赖中。
+    if parse_version(version).is_some_and(|version| version >= (1, 3, 0)) {
+        files.push("scripts/lib/install-maintenance.mjs");
+    }
+    files
+}
+
 const SOURCES: [&str; 2] = [
     "https://unpkg.com",
     "https://cdn.jsdelivr.net/npm",
@@ -64,9 +73,8 @@ pub async fn latest_version() -> Option<String> {
 }
 
 pub async fn ensure(root: &Path, version: &str) -> Result<Pack> {
-    let missing = FILES
-        .iter()
-        .copied()
+    let missing = required_files(version)
+        .into_iter()
         .filter(|relative| !is_complete(root, relative))
         .collect::<Vec<_>>();
     if !missing.is_empty() {
@@ -159,5 +167,12 @@ mod tests {
         assert!(!is_newer("1.1.4", "1.1.4"));
         assert!(!is_newer("1.0.9", "1.1.4"));
         assert!(!is_newer("latest", "1.1.4"));
+    }
+
+    #[test]
+    fn installer_maintenance_dependency_matches_the_pack_version() {
+        assert!(!required_files("1.1.4").contains(&"scripts/lib/install-maintenance.mjs"));
+        assert!(required_files("1.3.0").contains(&"scripts/lib/install-maintenance.mjs"));
+        assert!(required_files("1.4.0").contains(&"scripts/lib/install-maintenance.mjs"));
     }
 }
