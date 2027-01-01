@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     apply_body_allowlist, apply_openai_prompt_cache_key,
-    attempt::{send_once, Attempt},
+    attempt::{json_body_bytes, send_once, Attempt},
     map_sse_error, merge_extra_params, provider_event_error,
     recorder::recorded_headers,
     CallRecorder, FinishReason, ModelEvent, Provider, ProviderStream,
@@ -78,6 +78,7 @@ impl Provider for OpenAiResponsesProvider {
             }
             let mut attempt = send_once(
                 "OpenAI Responses",
+                json_body_bytes(&body),
                 || responses_post(&client, &config, &body),
                 &cancellation,
                 recorder.as_ref(),
@@ -102,6 +103,7 @@ impl Provider for OpenAiResponsesProvider {
                 }
                 attempt = send_once(
                     "OpenAI Responses",
+                    json_body_bytes(&body),
                     || responses_post(&client, &config, &body),
                     &cancellation,
                     recorder.as_ref(),
@@ -567,11 +569,18 @@ fn responses_content(parts: &[ContentPart], text_type: &str) -> Result<Vec<Value
         .filter_map(|part| match part {
             ContentPart::Text { text } if text.is_empty() => None,
             ContentPart::Text { text } => Some(Ok(json!({"type":text_type, "text":text}))),
-            ContentPart::Image { mime_type, data } => Some(Ok(json!({
-                "type":"input_image",
-                "detail":"auto",
-                "image_url":format!("data:{mime_type};base64,{}", STANDARD.encode(data)),
-            }))),
+            ContentPart::Image { mime_type, data } => {
+                let image = crate::provider::media::shrink(mime_type, data);
+                Some(Ok(json!({
+                    "type":"input_image",
+                    "detail":"auto",
+                    "image_url":format!(
+                        "data:{};base64,{}",
+                        image.mime_type,
+                        STANDARD.encode(image.data.as_ref())
+                    ),
+                })))
+            }
         })
         .collect()
 }

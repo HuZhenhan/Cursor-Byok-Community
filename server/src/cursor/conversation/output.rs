@@ -767,11 +767,20 @@ impl ConversationOutput {
                             RunOutcome::Cancelled => {
                                 worker.abort();
                                 self.abort_execs().await;
+                                if let Some(checkpoint) = compaction_checkpoint.take() {
+                                    let _ = self.checkpoint.publish(&self.handle, &checkpoint).await;
+                                }
                                 Ok(RunFinish::Transport(TransportFinish::Cancelled))
                             }
                             RunOutcome::Failed(failure) => {
                                 worker.abort();
                                 self.abort_execs().await;
+                                // 自动压缩完成后，后续模型调用仍可能失败或取消；
+                                // 压缩后的检查点必须照常发给 Cursor，否则下一轮客户端
+                                // 又会把压缩前的完整历史发回来，压缩等于白做。
+                                if let Some(checkpoint) = compaction_checkpoint.take() {
+                                    let _ = self.checkpoint.publish(&self.handle, &checkpoint).await;
+                                }
                                 Ok(RunFinish::Transport(TransportFinish::Failed(cursor_error(
                                     failure,
                                 ))))

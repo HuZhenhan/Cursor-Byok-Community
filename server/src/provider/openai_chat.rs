@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     apply_body_allowlist, apply_openai_prompt_cache_key,
-    attempt::{send_once, Attempt},
+    attempt::{json_body_bytes, send_once, Attempt},
     map_sse_error, merge_extra_params, provider_event_error,
     recorder::recorded_headers,
     CallRecorder, FinishReason, ModelEvent, Provider, ProviderStream,
@@ -94,6 +94,7 @@ impl Provider for OpenAiChatProvider {
             }
             let attempt = send_once(
                 "OpenAI Chat",
+                json_body_bytes(&body),
                 || client.post(&config.request_url)
                     .bearer_auth(&config.api_key).headers(config.custom_headers.clone()).json(&body),
                 &cancellation,
@@ -329,13 +330,17 @@ fn chat_content(_role: &Role, parts: &[ContentPart]) -> Result<Value> {
             .iter()
             .map(|part| match part {
                 ContentPart::Text { text } => Ok(json!({"type":"text", "text":text})),
-                ContentPart::Image { mime_type, data } => Ok(json!({
-                    "type":"image_url",
-                    "image_url":{"url":format!(
-                        "data:{mime_type};base64,{}",
-                        STANDARD.encode(data)
-                    )},
-                })),
+                ContentPart::Image { mime_type, data } => {
+                    let image = crate::provider::media::shrink(mime_type, data);
+                    Ok(json!({
+                        "type":"image_url",
+                        "image_url":{"url":format!(
+                            "data:{};base64,{}",
+                            image.mime_type,
+                            STANDARD.encode(image.data.as_ref())
+                        )},
+                    }))
+                }
             })
             .collect::<Result<Vec<_>>>()?,
     ))

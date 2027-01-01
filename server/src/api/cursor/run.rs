@@ -13,6 +13,7 @@ use axum::{
 };
 use bytes::{BufMut, BytesMut};
 use futures_util::{Stream, StreamExt};
+#[cfg(test)]
 use prost::Message;
 use tokio::sync::mpsc;
 
@@ -57,7 +58,7 @@ pub async fn handler(
         ));
     }
     let bytes = connect::message_payload(flags, payload.clone())?;
-    let first = agent::AgentClientMessage::decode(bytes.as_ref())?;
+    let first = crate::cursor::protocol::repair::decode_client_message(bytes.as_ref())?;
 
     let Some(agent::agent_client_message::Message::RunRequest(run)) = first.message.as_ref() else {
         return Err(Error::Protocol(
@@ -73,6 +74,16 @@ pub async fn handler(
     let local = model_id.starts_with(crate::plugin::ADAPTER_ID_PREFIX)
         || registry.store().model(model_id).await?.is_some();
     if !local {
+        // 官方模型不接受自定义 API Key：转发前清掉客户端附带的凭据，
+        // 否则上游会以 ERROR_BAD_REQUEST 拒绝整轮请求。
+        let clean = crate::cursor::protocol::repair::official_run_bytes(&bytes)?;
+        let history = crate::cursor::protocol::repair::official_history(
+            registry.store(), clean.as_deref().unwrap_or(&bytes),
+        ).await?;
+        if let Some(bytes) = history.or(clean) {
+            let body = forwarded_body(0, Bytes::from(bytes), &mut decoder, stream);
+            return proxy::forward(Extension(proxy), Request::from_parts(parts, body)).await;
+        }
         let body = forwarded_body(flags, payload, &mut decoder, stream);
         return proxy::forward(Extension(proxy), Request::from_parts(parts, body)).await;
     }
@@ -165,13 +176,14 @@ where
                     break;
                 }
             };
-            let message = match agent::AgentClientMessage::decode(bytes.as_ref()) {
-                Ok(message) => message,
-                Err(error) => {
-                    tracing::warn!(%error, "invalid Cursor Run message");
-                    break;
-                }
-            };
+            let message =
+                match crate::cursor::protocol::repair::decode_client_message(bytes.as_ref()) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        tracing::warn!(%error, "invalid Cursor Run message");
+                        break;
+                    }
+                };
             if let Err(error) = bidi::deliver(&handle, seqno, message).await {
                 tracing::warn!(%error, "Cursor Run input rejected");
                 break;
@@ -229,3 +241,64 @@ where
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn official_message(api_key: &str) -> agent::AgentClientMessage {
+        agent::AgentClientMessage {
+            message: Some(agent::agent_client_message::Message::RunRequest(
+                agent::AgentRunRequest {
+                    requested_model: Some(agent::RequestedModel {
+                        model_id: "composer-2.5".into(),
+                        credentials: Some(
+                            agent::requested_model::Credentials::ApiKeyCredentials(
+                                agent::ApiKeyCredentials {
+                                    api_key: api_key.into(),
+                                    base_url: None,
+                                },
+                            ),
+                        ),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn forwarded(message: &agent::AgentClientMessage) -> Option<Vec<u8>> {
+        crate::cursor::protocol::repair::official_run_bytes(&message.encode_to_vec())
+            .expect("encoded")
+    }
+
+    #[test]
+    fn official_runs_drop_custom_credentials() {
+        let message = official_message("sk-test");
+        let bytes = forwarded(&message).expect("credentials present");
+
+        let decoded = agent::AgentClientMessage::decode(bytes.as_slice()).expect("decoded");
+        let Some(agent::agent_client_message::Message::RunRequest(run)) = decoded.message else {
+            panic!("run request preserved");
+        };
+        let model = run.requested_model.expect("requested model preserved");
+        assert_eq!(model.model_id, "composer-2.5");
+        assert!(model.credentials.is_none());
+    }
+
+    #[test]
+    fn messages_without_credentials_are_forwarded_unchanged() {
+        let mut message = official_message("sk-test");
+        if let Some(agent::agent_client_message::Message::RunRequest(run)) =
+            message.message.as_mut()
+        {
+            if let Some(model) = run.requested_model.as_mut() {
+                model.credentials = None;
+            }
+        }
+        assert!(forwarded(&message).is_none());
+    }
+}
+

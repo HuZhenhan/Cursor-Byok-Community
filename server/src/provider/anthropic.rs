@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    attempt::{send_once, Attempt},
+    attempt::{json_body_bytes, send_once, Attempt},
     map_sse_error, merge_extra_params, provider_event_error,
     recorder::recorded_headers,
     CallRecorder, FinishReason, ModelEvent, Provider, ProviderStream,
@@ -92,6 +92,7 @@ impl Provider for AnthropicProvider {
             }
             let attempt = send_once(
                 "Anthropic",
+                json_body_bytes(&body),
                 || client.post(&config.request_url)
                     .header("x-api-key", &config.api_key).header("anthropic-version", "2023-06-01")
                     .headers(config.custom_headers.clone())
@@ -429,14 +430,17 @@ fn anthropic_parts(role: &Role, parts: &[ContentPart]) -> Result<Vec<Value>> {
         .filter_map(|part| match part {
             ContentPart::Text { text } if text.is_empty() => None,
             ContentPart::Text { text } => Some(Ok(json!({"type":"text", "text":text}))),
-            ContentPart::Image { mime_type, data } if *role == Role::User => Some(Ok(json!({
-                "type":"image",
-                "source":{
-                    "type":"base64",
-                    "media_type":mime_type,
-                    "data":STANDARD.encode(data),
-                },
-            }))),
+            ContentPart::Image { mime_type, data } if *role == Role::User => {
+                let image = crate::provider::media::shrink(mime_type, data);
+                Some(Ok(json!({
+                    "type":"image",
+                    "source":{
+                        "type":"base64",
+                        "media_type":image.mime_type,
+                        "data":STANDARD.encode(image.data.as_ref()),
+                    },
+                })))
+            }
             ContentPart::Image { .. } => Some(Err(Error::Protocol(
                 "Anthropic only accepts images in user messages".into(),
             ))),

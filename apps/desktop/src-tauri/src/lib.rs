@@ -1,3 +1,9 @@
+// 未经 tauri CLI 的 release 构建不会启用 tauri/custom-protocol，产物会退化为代理 Vite 开发服务器的 dev 模式。
+#[cfg(all(dev, not(debug_assertions)))]
+compile_error!(
+    "release 构建必须使用 `tauri build`（或 `make build-desktop`），直接 `cargo build --release` 会导致界面无法加载"
+);
+
 mod desktop;
 #[cfg(not(dev))]
 mod frontend;

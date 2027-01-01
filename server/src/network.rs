@@ -11,6 +11,21 @@ use crate::{
 
 const LOCAL_NO_PROXY: &str = "localhost,127.0.0.0/8,::1";
 
+/// 空闲连接在池里保留多久。
+///
+/// reqwest 默认 90 秒就丢弃，而一次工具回合后的停顿常常超过这个时间，下一次请求
+/// 要重新建立 TLS。经本机 TUN 代理实测，重新握手要 1.8–3.1 秒，正好落在首字等待里。
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// 空闲连接上的 TCP 探活间隔。
+///
+/// 代理或上游静默断开连接后，没有探活就得等写完整个请求体才能发现，表现为
+/// `error sending request`（近 7 天 22 次，平均 24.6 秒）。30 秒探活能把死连接提前摘掉。
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+
+/// 建立连接的上限。默认交给系统，坏掉的代理路径要等约 21 秒才报错。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Clone)]
 pub struct NetworkClients {
     store: Store,
@@ -97,7 +112,11 @@ pub async fn client_builder(store: &Store) -> Result<reqwest::ClientBuilder> {
     let settings = store.proxy_settings_secret().await?;
     // Use the platform TLS stack for compatibility with provider gateways that
     // only offer legacy TLS 1.2 cipher suites unsupported by rustls.
-    let mut builder = reqwest::Client::builder().use_native_tls();
+    let mut builder = reqwest::Client::builder()
+        .use_native_tls()
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .tcp_keepalive(TCP_KEEPALIVE)
+        .connect_timeout(CONNECT_TIMEOUT);
     if settings.mode.is_custom() {
         builder = builder.proxy(custom_proxy(&settings)?);
     }

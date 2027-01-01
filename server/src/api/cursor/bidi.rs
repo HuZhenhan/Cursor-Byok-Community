@@ -1,5 +1,4 @@
 //! Accepts ordered Cursor Bidi append requests and routes them by request_id.
-use prost::Message;
 
 use crate::{
     cursor::{
@@ -153,6 +152,68 @@ fn history_image_count(history: &agent::ConversationHistory) -> usize {
         .sum()
 }
 
+#[tokio::test]
+async fn official_append_removes_azure_credentials_and_preserves_unknown_fields() {
+    let store = crate::store::Store::connect("sqlite::memory:").await.unwrap();
+    use crate::cursor::protocol::connect;
+    use prost::Message;
+    // RunRequest.requested_model: model_id, parameters, azure_credentials, unknown field.
+    let payload = [10, 13, 74, 11, 10, 1, b'm', 26, 0, 42, 0, 162, 6, 1, 42];
+    let expected = [10, 11, 74, 9, 10, 1, b'm', 26, 0, 162, 6, 1, 42];
+    for binary in [true, false] {
+        let mut request = ai::BidiAppendRequest::default();
+        if binary {
+            request.data_binary = payload.to_vec();
+        } else {
+            request.data = hex::encode(payload);
+        }
+        for body in [request.encode_to_vec().into(), connect::encode_message(&request).unwrap()] {
+            let clean = official_body(request.clone(), body.clone(), &store).await.unwrap();
+            assert_eq!(clean[0], body[0]);
+            let result: ai::BidiAppendRequest = connect::decode_unary(&clean).unwrap();
+            if binary {
+                assert_eq!(result.data_binary, expected);
+            } else {
+                assert_eq!(result.data, hex::encode(expected));
+            }
+            assert_eq!(official_body(result, clean.clone(), &store).await.unwrap(), clean);
+        }
+    }
+}
+
+pub(super) async fn official_body(
+    mut request: ai::BidiAppendRequest,
+    body: bytes::Bytes,
+    store: &crate::store::Store,
+) -> Result<bytes::Bytes> {
+    use prost::Message;
+    let binary = !request.data_binary.is_empty();
+    let payload = if binary {
+        std::mem::take(&mut request.data_binary)
+    } else {
+        hex::decode(&request.data)
+            .map_err(|e| Error::Protocol(format!("invalid BidiAppend hex: {e}")))?
+    };
+    let clean = crate::cursor::protocol::repair::official_run_bytes(&payload)?;
+    let history = crate::cursor::protocol::repair::official_history(
+        store, clean.as_deref().unwrap_or(&payload),
+    ).await?;
+    let Some(clean) = history.or(clean) else {
+        return Ok(body);
+    };
+    if binary {
+        request.data.clear();
+        request.data_binary = clean;
+    } else {
+        request.data = hex::encode(clean);
+    }
+    if body.first() == Some(&0) {
+        crate::cursor::protocol::connect::encode_message(&request)
+    } else {
+        Ok(request.encode_to_vec().into())
+    }
+}
+
 pub fn decode(request: &ai::BidiAppendRequest) -> Result<DecodedAppend> {
     let request_id = request
         .request_id
@@ -173,7 +234,7 @@ pub fn decode(request: &ai::BidiAppendRequest) -> Result<DecodedAppend> {
     Ok(DecodedAppend {
         request_id: request_id.into(),
         seqno: request.append_seqno,
-        message: agent::AgentClientMessage::decode(payload.as_slice())?,
+        message: crate::cursor::protocol::repair::decode_client_message(payload.as_slice())?,
     })
 }
 

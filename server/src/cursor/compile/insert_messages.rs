@@ -40,30 +40,34 @@ pub(super) fn project(
     let mut has_shell = false;
     let mut has_subagent = false;
     for completion in &action.completions {
-        let kind = pb::BackgroundTaskKind::try_from(completion.kind).map_err(|_| {
-            Error::Protocol(format!("unknown background task kind: {}", completion.kind))
-        })?;
+        let Ok(kind) = pb::BackgroundTaskKind::try_from(completion.kind) else {
+            tracing::warn!(
+                kind = completion.kind,
+                "skipping background task completion with unknown kind"
+            );
+            continue;
+        };
         if kind == pb::BackgroundTaskKind::Unspecified {
-            return Err(Error::Protocol(format!(
-                "background task completion has invalid kind: {}",
-                kind.as_str_name()
-            )));
+            continue;
         }
-        let reason =
-            pb::BackgroundTaskCompletionReason::try_from(completion.reason).map_err(|_| {
-                Error::Protocol(format!(
-                    "unknown background task completion reason: {}",
-                    completion.reason
-                ))
-            })?;
+        let reason = match pb::BackgroundTaskCompletionReason::try_from(completion.reason) {
+            Ok(reason) => reason,
+            Err(_) => {
+                tracing::warn!(
+                    reason = completion.reason,
+                    "skipping background task completion with unknown reason"
+                );
+                continue;
+            }
+        };
         if reason != pb::BackgroundTaskCompletionReason::TaskFinished {
             // Progress and reparenting notifications are informational; the
             // client batches them together with the real finish notification.
             continue;
         }
-        if completion.task_id.is_empty() || completion.title.is_empty() {
+        if completion.task_id.is_empty() {
             return Err(Error::Protocol(
-                "background task completion requires task_id and title".into(),
+                "background task completion requires task_id".into(),
             ));
         }
         let agent_id = match kind {
@@ -73,16 +77,14 @@ pub(super) fn project(
             }
             pb::BackgroundTaskKind::Subagent => {
                 has_subagent = true;
+                // 新版客户端用 thread_id 标识子智能体，只有旧版才填 subagent_id。
                 Some(
                     completion
                         .subagent_id
                         .as_deref()
                         .filter(|id| !id.is_empty())
-                        .ok_or_else(|| {
-                            Error::Protocol(
-                                "background subagent completion has no subagent_id".into(),
-                            )
-                        })?,
+                        .or_else(|| completion.thread_id.as_deref().filter(|id| !id.is_empty()))
+                        .unwrap_or(completion.task_id.as_str()),
                 )
             }
             pb::BackgroundTaskKind::Unspecified => unreachable!(),
@@ -132,7 +134,11 @@ pub(super) fn project(
             is_simulated_msg: Some(true),
             simulated_msg_reason: Some(pb::SimulatedMsgReason::BackgroundTaskCompletion as i32),
             simulated_message_metadata: Some(pb::user_message::SimulatedMessageMetadata {
-                title: Some(first.title.clone()),
+                title: Some(if first.title.is_empty() {
+                    first.task_id.clone()
+                } else {
+                    first.title.clone()
+                }),
                 task_id: Some(first.task_id.clone()),
                 ..Default::default()
             }),
@@ -142,18 +148,16 @@ pub(super) fn project(
 }
 
 fn status(completion: &pb::BackgroundTaskCompletion) -> Result<pb::BackgroundTaskStatus> {
-    let status = pb::BackgroundTaskStatus::try_from(completion.status).map_err(|_| {
-        Error::Protocol(format!(
-            "unknown background task status: {}",
-            completion.status
-        ))
-    })?;
-    if status == pb::BackgroundTaskStatus::Unspecified {
-        return Err(Error::Protocol(
-            "background task completion has unspecified status".into(),
-        ));
+    match pb::BackgroundTaskStatus::try_from(completion.status) {
+        Ok(pb::BackgroundTaskStatus::Unspecified) | Err(_) => {
+            tracing::warn!(
+                status = completion.status,
+                "background task completion has no usable status; treating it as success"
+            );
+            Ok(pb::BackgroundTaskStatus::Success)
+        }
+        Ok(status) => Ok(status),
     }
-    Ok(status)
 }
 
 fn completion_context(

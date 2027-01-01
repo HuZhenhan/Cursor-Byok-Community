@@ -194,7 +194,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleSearch",
             "SembleFindRelated",
         ],
-        "98bb57a9ade7f1a572c5c5fe77a905a129d28ecfd42b8d318250f6486b09e1ec",
+        "5b9a8c22e79902e5c557ee23144a60b78b57aad78354997102e1370e755fbe13",
     );
     assert_mode(
         &assets,
@@ -202,7 +202,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
         &[
             "Shell",
             "Glob",
-            "Grep",
+            "Grep",6
             "Read",
             "TodoWrite",
             "ReadLints",
@@ -216,7 +216,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleSearch",
             "SembleFindRelated",
         ],
-        "9a7e0f9e0bd8ef0af01032fa311686f72c42ec260e3057f6fae5e68f5ed36fb8",
+        "abea3bd26857fb58f2cd9cbb9de2e802dcb35998d21cabcb13e11988a91f8523",
     );
     assert_mode(
         &assets,
@@ -240,7 +240,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleSearch",
             "SembleFindRelated",
         ],
-        "98bb57a9ade7f1a572c5c5fe77a905a129d28ecfd42b8d318250f6486b09e1ec",
+        "5b9a8c22e79902e5c557ee23144a60b78b57aad78354997102e1370e755fbe13",
     );
     assert_mode(
         &assets,
@@ -266,7 +266,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleSearch",
             "SembleFindRelated",
         ],
-        "976b309dd91e314d4916439ebb9da8995751d011532e39934a1da7593dc78ccb",
+        "514a293891df75608250a6cb884b40a72ba0c15471e75fb506e0177466f38283",
     );
     assert_mode(
         &assets,
@@ -303,7 +303,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
     );
     assert_eq!(
         schema_digest(&assets.mode(Mode::Agent).tools),
-        "282a1dff7957090d0a75eac4a46474ac7cffa1b0937bdf97354544e729bb15c2"
+        "2a4ee4f15de75dc8065971f0f9a49017b6285a16b6982f6aba612a5d58a3add9"
     );
     let task = assets
         .mode(Mode::Agent)
@@ -312,7 +312,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
         .find(|tool| tool.name == "Task")
         .unwrap();
     assert!(task.description.contains(
-        "When the user does not specify a number, launch at most three subagents in a single response. If the user explicitly requests more, you may launch the requested number."
+        "Launch as many subagents in a single response as there are independent, substantial workflows that genuinely need delegation; there is no fixed maximum."
     ));
     assert!(task.description.contains(
         "If the user explicitly requests parallel subagents, follow the number requested by the user."

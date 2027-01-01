@@ -83,9 +83,17 @@ impl CheckpointBuilder {
             .collect::<Result<Vec<_>>>()?;
         if let Some(mut user) = self.turn_user.clone() {
             user.mode = mode;
-            let mut encoded = Vec::new();
-            user.encode(&mut encoded)?;
-            let user_id = self.sync.persist(&encoded, &[]).await?;
+            // Cursor 回退时优先读取该快照，并校验其 turns 恰好是当前轮之前的前缀。
+            let mut edges = Vec::new();
+            if let Some(snapshot) = self.before_turn.take() {
+                let child = self.sync.persist(&snapshot, &[]).await?;
+                user.conversation_state_blob_id = child.as_bytes().to_vec();
+                edges.push(BlobEdge {
+                    child,
+                    field_name: "conversation_state_blob_id".into(),
+                });
+            }
+            let user_id = self.sync.persist(&user.encode_to_vec(), &edges).await?;
             self.turn = Some(TurnFrontier {
                 preceding: base_ids,
                 current_id: None,

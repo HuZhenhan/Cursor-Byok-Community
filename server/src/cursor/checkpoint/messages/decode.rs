@@ -43,11 +43,23 @@ pub fn decode(data: &[u8], internal_id: String) -> Result<CanonicalMessage> {
         Role::User => Origin::User,
     };
     let runtime_event_id = wire_id.strip_prefix("runtime:").map(str::to_string);
-    let content = match role {
+    let mut content = match role {
         Role::Assistant => decode_assistant(&value, &internal_id)?,
         Role::Tool => MessageContent::ToolResult(decode_tool_result(&value)?),
         _ => decode_text(&value)?,
     };
+    if runtime_event_id.is_some() && value["byokQueryCrlf"] == true {
+        if let MessageContent::Parts { parts } = &mut content {
+            for part in parts {
+                if let ContentPart::Text { text } = part {
+                    if text.contains("<user_query>\n") {
+                        *text = text.replacen("<user_query>\n", "<user_query>\r\n", 1);
+                        break;
+                    }
+                }
+            }
+        }
+    }
     let message_id = if runtime_event_id.is_some() || is_request_context {
         wire_id
     } else {

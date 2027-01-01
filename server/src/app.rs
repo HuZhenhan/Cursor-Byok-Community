@@ -153,6 +153,11 @@ impl App {
             language.apply_language_on_startup().await;
             watcher.watch_language_pack(watcher_shutdown).await;
         });
+        let pruning = self.store.clone();
+        let pruning_shutdown = shutdown.clone();
+        tokio::spawn(async move {
+            pruning.prune_detailed_storage_loop(pruning_shutdown).await;
+        });
         let graceful = shutdown.clone();
         let server = axum::serve(listener, self.router)
             .with_graceful_shutdown(async move {

@@ -415,10 +415,12 @@ fn task(value: &pb::SubagentResult, call: &ToolCall) -> Result<(String, bool)> {
                 .and_then(serde_json::Value::as_str)
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| Error::Protocol("Task call is missing description".into()))?;
-            if value.agent_id.is_empty() {
-                return Err(Error::Protocol("Task result is missing agent_id".into()));
-            }
-            let identity = format!("Subagent name: {name}\nSubagent ID: {}", value.agent_id);
+            let identity = if value.agent_id.is_empty() {
+                // 新版客户端可能不再回填 agent_id，只用 thread_id 标识子智能体。
+                format!("Subagent name: {name}")
+            } else {
+                format!("Subagent name: {name}\nSubagent ID: {}", value.agent_id)
+            };
             let content = value
                 .final_message
                 .as_deref()

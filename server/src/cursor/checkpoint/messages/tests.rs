@@ -11,6 +11,20 @@ use crate::model::{
 use super::{decode, decode_pending, encode::wire_message, staged_tool_round};
 
 #[test]
+fn rollback_can_find_the_raw_user_root() {
+    let message = CanonicalMessage::text(
+        "runtime:test",
+        Role::User,
+        crate::model::Origin::Runtime,
+        "<user_query>\n回退\n</user_query>",
+    );
+    let roots = super::stable_messages("", &[message], "model").unwrap();
+    let raw = std::str::from_utf8(&roots[0]).unwrap();
+    assert!(raw.starts_with(r#"{"role":"user""#));
+    assert!(raw.contains(r"<user_query>\n回退"));
+}
+
+#[test]
 fn pending_tool_round_is_one_complete_assistant_message_and_round_trips() {
     let replay_state = ProviderReplayState {
         provider_kind: "anthropic".into(),

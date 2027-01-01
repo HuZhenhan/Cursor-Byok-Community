@@ -517,6 +517,16 @@ mod tests {
             None,
         );
         assert!(timeout.retryable);
+        // 等响应头超时同样是可重试的：直接放弃会让整个回合断掉。
+        let headers = failure(
+            RunFailure::Provider(
+                "OpenAI Responses did not return response headers within 60 seconds".into(),
+            ),
+            String::new(),
+            String::new(),
+            None,
+        );
+        assert!(headers.retryable);
     }
 
     #[test]

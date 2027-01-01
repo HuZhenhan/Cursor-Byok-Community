@@ -2,6 +2,7 @@
 mod anthropic;
 mod attempt;
 mod event;
+mod media;
 mod normalize;
 mod openai_chat;
 mod openai_responses;

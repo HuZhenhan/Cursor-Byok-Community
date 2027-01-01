@@ -34,7 +34,19 @@ pub fn stable_messages(
     }
     projected
         .iter()
-        .map(|message| serde_json::to_vec(&wire_message(message, model, None)?).map_err(Into::into))
+        .map(|message| {
+            // Cursor 的回退搜索按原始字节匹配 {"role":"user" 前缀，不能依赖 Map 排序。
+            #[derive(serde::Serialize)]
+            struct Root {
+                role: &'static str,
+                #[serde(flatten)]
+                fields: Map<String, Value>,
+            }
+            Ok(serde_json::to_vec(&Root {
+                role: role_name(&message.role),
+                fields: wire_fields(message, model, None)?,
+            })?)
+        })
         .collect::<std::result::Result<_, _>>()
 }
 
@@ -120,7 +132,30 @@ pub(super) fn wire_message(
         "role".into(),
         Value::String(role_name(&message.role).into()),
     );
-    root.insert("content".into(), wire_content(&message.content, model)?);
+    root.extend(wire_fields(message, model, pending)?);
+    Ok(Value::Object(root))
+}
+
+fn wire_fields(
+    message: &ProjectedMessage,
+    model: &str,
+    pending: Option<PendingContext<'_>>,
+) -> Result<Map<String, Value>> {
+    let mut root = Map::new();
+    let content = match (&message.role, &message.content) {
+        (Role::System, ProjectedContent::Parts(parts)) => {
+            let mut text = String::new();
+            for part in parts {
+                let ContentPart::Text { text: segment } = part else {
+                    return Err(Error::Protocol("non-text system message".into()));
+                };
+                text.push_str(segment);
+            }
+            Value::String(text)
+        }
+        _ => wire_content(&message.content, model)?,
+    };
+    root.insert("content".into(), content);
     root.insert("id".into(), Value::String(wire_message_id(message)));
     if let ProjectedContent::Assistant { calls, .. } = &message.content {
         let mut cursor = Map::new();
@@ -161,7 +196,7 @@ pub(super) fn wire_message(
             root.insert("providerOptions".into(), json!({"cursor": cursor}));
         }
     }
-    Ok(Value::Object(root))
+    Ok(root)
 }
 
 fn tool_identifier(name: &str, dynamic_tools: &HashSet<String>) -> String {

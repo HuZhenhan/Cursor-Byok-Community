@@ -114,11 +114,24 @@ async fn background_subagent_completion_starts_a_simulated_parent_turn() {
         .get_or_create("completion-request-2")
         .await
         .unwrap();
-    drive_completion(
+    let (next, blobs) = drive_completion(
         &second,
-        completion_run("child-id-2", "reusable-parent-run-2", checkpoint),
+        completion_run("child-id-2", "reusable-parent-run-2", checkpoint.clone()),
     )
     .await;
+
+    // Cursor 用本轮 UserMessage 引用的快照恢复上一轮状态，即使模拟消息无法按原文匹配。
+    let last = next.turns.last().unwrap();
+    let turn = pb::ConversationTurnStructure::decode(blobs[last].as_slice()).unwrap();
+    let Some(pb::conversation_turn_structure::Turn::AgentConversationTurn(turn)) = turn.turn else {
+        panic!("expected agent turn")
+    };
+    let user = pb::UserMessage::decode(blobs[&turn.user_message].as_slice()).unwrap();
+    let before =
+        pb::ConversationStateStructure::decode(blobs[&user.conversation_state_blob_id].as_slice())
+            .unwrap();
+    assert_eq!(before.turns, next.turns[..next.turns.len() - 1]);
+    assert_eq!(before, checkpoint);
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);

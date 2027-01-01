@@ -15,6 +15,9 @@ use crate::{api::cursor::proxy, Error, Result};
 pub const BOOTSTRAP_STATSIG_PATH: &str = "/aiserver.v1.AnalyticsService/BootstrapStatsig";
 const AGENT_RETRIES_GATE: &str = "nal_agent_retries";
 const LOCAL_RULE: &str = "local_enabled";
+/// 新版客户端会改用本地 agent host + `InferenceService/RunInference` 推理通道，
+/// 该通道不在本应用实现的范围内；关掉这两道门让它回到扩展侧的 Agent 循环。
+const AGENT_HOST_GATES: [&str; 2] = ["cursor_agent_host", "agent_host_local_loop"];
 
 #[derive(Clone, PartialEq, Message)]
 struct BootstrapStatsigResponse {
@@ -98,6 +101,15 @@ fn local_response() -> Result<Response<Body>> {
 
 fn enable_agent_retries(config: &mut Value) -> Result<()> {
     let gate_key = statsig_key(config, AGENT_RETRIES_GATE);
+    set_gate(config, &gate_key, true)?;
+    for name in AGENT_HOST_GATES {
+        let gate_key = statsig_key(config, name);
+        set_gate(config, &gate_key, false)?;
+    }
+    Ok(())
+}
+
+fn set_gate(config: &mut Value, gate_key: &str, value: bool) -> Result<()> {
     let root = config
         .as_object_mut()
         .ok_or_else(|| Error::Protocol("Statsig bootstrap config must be an object".into()))?;
@@ -106,7 +118,7 @@ fn enable_agent_retries(config: &mut Value) -> Result<()> {
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .ok_or_else(|| Error::Protocol("Statsig feature_gates must be an object".into()))?;
-    gates.insert(gate_key.clone(), enabled_gate(&gate_key));
+    gates.insert(gate_key.to_owned(), gate(gate_key, value));
     Ok(())
 }
 
@@ -127,10 +139,10 @@ fn djb2(value: &str) -> String {
         .to_string()
 }
 
-fn enabled_gate(name: &str) -> Value {
+fn gate(name: &str, value: bool) -> Value {
     json!({
         "name": name,
-        "value": true,
+        "value": value,
         "rule_id": LOCAL_RULE,
         "ruleID": LOCAL_RULE,
         "group_name": LOCAL_RULE,

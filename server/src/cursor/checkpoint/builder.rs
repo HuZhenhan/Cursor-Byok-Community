@@ -30,6 +30,7 @@ pub struct CheckpointBuilder {
     pub(super) allowed_tools: Vec<String>,
     pub(super) dynamic_tools: HashSet<String>,
     pub(super) turn_user: Option<pb::UserMessage>,
+    pub(super) before_turn: Option<Vec<u8>>,
     pub(super) roots: Option<RootFrontier>,
     pub(super) turn: Option<TurnFrontier>,
     pub(super) turns_initialized: bool,
@@ -54,6 +55,7 @@ impl CheckpointBuilder {
             allowed_tools: Vec::new(),
             dynamic_tools: HashSet::new(),
             turn_user: None,
+            before_turn: None,
             roots: None,
             turn: None,
             turns_initialized: false,
@@ -78,6 +80,11 @@ impl CheckpointBuilder {
             .collect();
         self.tool_definitions = tool_definitions;
         self.dynamic_tools = dynamic_tools;
+        // 在 worker 更新 token 统计、后台任务等状态之前冻结本轮输入。
+        self.before_turn = turn_user
+            .as_ref()
+            .filter(|user| user.conversation_state_blob_id.is_empty())
+            .map(|_| self.base.encode_to_vec());
         self.turn_user = turn_user;
     }
 

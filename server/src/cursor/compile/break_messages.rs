@@ -32,11 +32,7 @@ pub(crate) async fn compile_user_message_action(
         .user_message
         .as_ref()
         .ok_or_else(|| Error::Protocol("Cursor user message action has no UserMessage".into()))?;
-    if user.message_id.is_empty() {
-        return Err(Error::Protocol(
-            "Cursor user message action has no message_id".into(),
-        ));
-    }
+    let message_id = super::user_message_id(user);
     let mode = if user.mode == pb::AgentMode::Unspecified as i32 {
         current_mode
     } else {
@@ -57,7 +53,7 @@ pub(crate) async fn compile_user_message_action(
     );
     let empty_context = pb::RequestContext::default();
     compile(
-        format!("user-message:{}", user.message_id),
+        format!("user-message:{message_id}"),
         super::run::mode_from_proto(mode)?,
         user,
         action.request_context.as_ref().unwrap_or(&empty_context),

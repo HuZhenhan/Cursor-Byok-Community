@@ -16,7 +16,23 @@ impl CheckpointBuilder {
         messages: &[CanonicalMessage],
     ) -> Result<Vec<BlobId>> {
         let wire_messages = projected_roots(&self.instructions, messages, &self.model)?;
+        let initializing = self.roots.is_none();
         self.ensure_roots()?;
+        if initializing {
+            // 旧检查点只保留 Blob ID；仅在本轮首次发布时升级相同的 BYOK 用户消息。
+            if let Some(roots) = self.roots.as_mut() {
+                for (id, wire) in roots.ids.iter_mut().zip(&wire_messages) {
+                    if !wire.starts_with(br#"{"role":"user""#) || *id == BlobId::digest(wire) {
+                        continue;
+                    }
+                    if let Some(old) = self.store.get_blob(id).await? {
+                        if let Some(fixed) = legacy_user_root(&old, wire) {
+                            *id = self.sync.persist(&fixed, &[]).await?;
+                        }
+                    }
+                }
+            }
+        }
         let replacement = self
             .roots
             .as_ref()
@@ -125,6 +141,36 @@ fn projected_roots(
         }
     }
     Ok(projected)
+}
+
+fn legacy_user_root(old: &[u8], wire: &[u8]) -> Option<Vec<u8>> {
+    use serde_json::Value;
+    let previous: Value = serde_json::from_slice(old).ok()?;
+    if !previous["id"].as_str()?.starts_with("runtime:")
+        || previous != serde_json::from_slice::<Value>(wire).ok()?
+    {
+        return None;
+    }
+    let raw = std::str::from_utf8(wire).ok()?;
+    let mut fixed = raw.replacen(r"<user_query>\r\n", r"<user_query>\n", 1);
+    if fixed != raw {
+        // 只调整标签后的分隔符；恢复模型历史时还原，避免同一消息 ID 的内容变化。
+        fixed.pop();
+        fixed.push_str(r#","byokQueryCrlf":true}"#);
+    }
+    Some(fixed.into_bytes())
+}
+
+#[test]
+fn rollback_recognizes_legacy_root_without_changing_model_history() {
+    let old = br#"{"content":[{"text":"<user_query>\r\nhello\r\nworld","type":"text"}],"id":"runtime:old","role":"user"}"#;
+    let original = messages::decode(old, "old".into()).unwrap();
+    let wire = messages::stable_messages("", std::slice::from_ref(&original), "model").unwrap();
+    let fixed = legacy_user_root(old, &wire[0]).unwrap();
+    assert!(fixed.starts_with(br#"{"role":"user""#));
+    assert!(std::str::from_utf8(&fixed).unwrap().contains(r"<user_query>\nhello\r\nworld"));
+    assert_eq!(messages::decode(&fixed, "new".into()).unwrap(), original);
+    assert!(legacy_user_root(&fixed, &wire[0]).is_none());
 }
 
 fn changed_system_root(roots: &RootFrontier, messages: &[Vec<u8>]) -> Option<Vec<u8>> {

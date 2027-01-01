@@ -289,6 +289,11 @@ async fn bidi_handler(
         if first_model.is_some() {
             registry.mark_upstream(&decoded.request_id).await;
         }
+        let body = if first_model.is_some() {
+            bidi::official_body(request, body, registry.store()).await?
+        } else {
+            body
+        };
         trace.request(
             "bidi_request",
             body.clone(),
